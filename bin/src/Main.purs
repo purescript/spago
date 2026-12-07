@@ -990,7 +990,7 @@ mkFetchEnv args@{ migrateConfig, offline } = do
   logDebug $ "Workspace root path: " <> Path.quote rootPath
   logDebug $ "Local cache: " <> Paths.localCachePath
 
-  let fetchOpts = { packages: packageNames, ensureRanges: args.ensureRanges, isTest: args.testDeps, isRepl: args.isRepl }
+  let fetchOpts = { packages: packageNames, ensureRanges: args.ensureRanges, isTest: args.testDeps, isRepl: args.isRepl, writeLockfile: true }
   pure { fetchOpts, env: Record.union { workspace, rootPath } env }
 
 mkRegistryEnv :: forall a. OnlineStatus -> Spago (SpagoBaseEnv a) (Registry.RegistryEnv ())

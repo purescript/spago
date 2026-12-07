@@ -3,6 +3,7 @@ module Test.Spago.Unit where
 import Prelude
 
 import Test.Spago.Unit.CheckInjectivity as CheckInjectivity
+import Test.Spago.Unit.Fetch as Fetch
 import Test.Spago.Unit.FindFlags as FindFlags
 import Test.Spago.Unit.Git as Git
 import Test.Spago.Unit.Init as Init
@@ -17,6 +18,7 @@ spec :: Spec Unit
 spec = Spec.parallel $ Spec.describe "unit" do
   FindFlags.spec
   CheckInjectivity.spec
+  Fetch.spec
   Init.spec
   Printer.spec
   Git.spec
