@@ -20,6 +20,7 @@ module Spago.Config
   , getTopologicallySortedWorkspacePackages
   , getWorkspacePackages
   , isRootPackage
+  , loadWorkspaceFromConfig
   , module Core
   , readConfig
   , discoverWorkspace
@@ -182,12 +183,51 @@ isRootPackage p = Path.localPart p.path == ""
 
 spagoYaml = "spago.yaml" :: String
 
+loadWorkspaceFromConfig
+  :: ∀ a
+   . { coreConfig :: Core.Config
+     , rootPath :: RootPath
+     , workspacePackages :: Map PackageName WorkspacePackage
+     , selected :: Maybe WorkspacePackage
+     , doc :: Maybe (YamlDoc Core.Config)
+     , eitherLockfile :: Either String Lockfile
+     }
+  -> Spago (Registry.RegistryEnv a) Workspace
+loadWorkspaceFromConfig { coreConfig, rootPath, workspacePackages, selected, doc, eitherLockfile } = do
+  let workspaceConfig = fromMaybe emptyWorkspaceConfig coreConfig.workspace
+  { packageSet, compiler } <-
+    loadPackageSet { workspaceConfig, loadedPackages: workspacePackages, rootPath, eitherLockfile }
+  pure
+    { selected
+    , packageSet
+    , compatibleCompiler: compiler
+    , backend: workspaceConfig.backend
+    , buildOptions:
+        { output: workspaceConfig.buildOpts >>= _.output <#> \o -> withForwardSlashes $ rootPath </> o
+        , censorLibWarnings: _.censorLibraryWarnings =<< workspaceConfig.buildOpts
+        , censorProjectWarnings: _.censorProjectWarnings =<< workspaceConfig.buildOpts
+        , censorTestWarnings: _.censorTestWarnings =<< workspaceConfig.buildOpts
+        , statVerbosity: _.statVerbosity =<< workspaceConfig.buildOpts
+        }
+    , doc
+    , workspaceConfig
+    , rootPackage: coreConfig.package
+    }
+
+emptyWorkspaceConfig :: Core.WorkspaceConfig
+emptyWorkspaceConfig =
+  { packageSet: Nothing
+  , extraPackages: Nothing
+  , backend: Nothing
+  , buildOpts: Nothing
+  }
+
 discoverWorkspace :: ∀ a. ReadWorkspaceOptions -> GlobalPath -> Spago (Registry.RegistryEnv a) { workspace :: Workspace, rootPath :: RootPath }
 discoverWorkspace options cwd = do
   logInfo "Reading Spago workspace configuration..."
   logDebug $ "Discovering nearest workspace " <> spagoYaml <> " starting at " <> Path.quote cwd
 
-  { workspace, rootPath } /\ upTree@{ closestPackage } <-
+  { workspace: discoveredWs, rootPath } /\ upTree@{ closestPackage } <-
     State.runStateT (walkDirectoriesUpFrom cwd)
       { loadedPackages: Map.empty, misnamedConfigs: [], closestPackage: Nothing }
 
@@ -212,35 +252,23 @@ discoverWorkspace options cwd = do
     determineSelectedPackage
       { explicitlySelected: options.maybeSelectedPackage
       , inferredFromCwd: closestPackage
-      , rootPackage: workspace.rootPackage <#> _.name
+      , rootPackage: discoveredWs.rootPackage <#> _.name
       , loadedPackages: packagesByName
       }
 
   eitherLockfile <-
-    loadLockfile { pureBuild: options.pureBuild, workspaceConfig: workspace.config, loadedPackages: packagesByName, rootPath }
+    loadLockfile { pureBuild: options.pureBuild, workspaceConfig: discoveredWs.config, loadedPackages: packagesByName, rootPath }
 
-  { packageSet, compiler } <-
-    loadPackageSet { workspaceConfig: workspace.config, loadedPackages: packagesByName, rootPath, eitherLockfile }
-
-  pure
-    { rootPath
-    , workspace:
-        { selected
-        , packageSet
-        , compatibleCompiler: compiler
-        , backend: workspace.config.backend
-        , buildOptions:
-            { output: workspace.config.buildOpts >>= _.output <#> \o -> withForwardSlashes $ rootPath </> o
-            , censorLibWarnings: _.censorLibraryWarnings =<< workspace.config.buildOpts
-            , censorProjectWarnings: _.censorProjectWarnings =<< workspace.config.buildOpts
-            , censorTestWarnings: _.censorTestWarnings =<< workspace.config.buildOpts
-            , statVerbosity: _.statVerbosity =<< workspace.config.buildOpts
-            }
-        , doc: Just workspace.doc
-        , workspaceConfig: workspace.config
-        , rootPackage: workspace.rootPackage
-        }
+  workspace <- loadWorkspaceFromConfig
+    { coreConfig: { package: discoveredWs.rootPackage, workspace: Just discoveredWs.config }
+    , rootPath
+    , workspacePackages: packagesByName
+    , selected
+    , doc: Just discoveredWs.doc
+    , eitherLockfile
     }
+
+  pure { rootPath, workspace }
   where
   readConfig' :: ∀ s. _ -> State.StateT s _ _
   readConfig' = State.lift <<< readConfig
