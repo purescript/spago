@@ -11,6 +11,7 @@ import Test.Spago.Unit.NodeVersion as NodeVersion
 import Test.Spago.Unit.Path as Path
 import Test.Spago.Unit.Printer as Printer
 import Test.Spago.Unit.Run as Run
+import Test.Spago.Unit.Script as Script
 import Test.Spec (Spec)
 import Test.Spec as Spec
 
@@ -25,3 +26,4 @@ spec = Spec.parallel $ Spec.describe "unit" do
   Path.spec
   NodeVersion.spec
   Run.spec
+  Script.spec
