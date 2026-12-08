@@ -15,6 +15,7 @@ module Spago.FS
   , readTextFileSync
   , readYamlDocFile
   , readYamlFile
+  , removeTree
   , writeFile
   , writeJsonFile
   , writeTextFile
@@ -46,6 +47,16 @@ foreign import moveSyncImpl :: String -> String -> Effect Unit
 
 moveSync :: ∀ m src dst. Path.IsPath src => Path.IsPath dst => MonadEffect m => { src :: src, dst :: dst } -> m Unit
 moveSync { src, dst } = liftEffect $ moveSyncImpl (toRaw src) (toRaw dst)
+
+removeTree :: ∀ m path. Path.IsPath path => MonadEffect m => path -> m Unit
+removeTree path =
+  whenM (exists path) $ liftEffect $
+    FS.Sync.rm' (toRaw path)
+      { force: true
+      , maxRetries: 0
+      , recursive: true
+      , retryDelay: 0
+      }
 
 copyFileSync :: ∀ m src dst. Path.IsPath src => Path.IsPath dst => MonadEffect m => { src :: src, dst :: dst } -> m Unit
 copyFileSync { src, dst } = liftEffect $ FS.Sync.copyFile (toRaw src) (toRaw dst)

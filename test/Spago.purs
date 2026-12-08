@@ -26,6 +26,7 @@ import Test.Spago.Publish as Publish
 import Test.Spago.Registry as Registry
 import Test.Spago.Repl as Repl
 import Test.Spago.Run as Run
+import Test.Spago.Script as Script
 import Test.Spago.Sources as Sources
 import Test.Spago.Test as Test
 import Test.Spago.Transfer as Transfer
@@ -50,7 +51,7 @@ main = do
   -- Per-command locks: one mutex per compiler-triggering command.
   -- Two builds can't run concurrently, but a build and a test can.
   cmdLocks <- Map.fromFoldable <$> traverse (\cmd -> Tuple cmd <$> Effect.AVar.new unit)
-    [ "build", "test", "run", "bundle", "install", "fetch" ]
+    [ "build", "test", "run", "bundle", "install", "fetch", "script" ]
   runSpecAndExitProcess'
     { defaultConfig: Cfg.defaultConfig { timeout = Just (Milliseconds 600_000.0) }
     , parseCLIOptions: true
@@ -78,6 +79,7 @@ main = do
           Ls.spec cmdLocks
           Repl.spec
           Run.spec cmdLocks
+          Script.spec cmdLocks
           Test.spec cmdLocks
           Bundle.spec cmdLocks
           Registry.spec

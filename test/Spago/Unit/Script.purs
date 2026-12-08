@@ -5,6 +5,7 @@ import Test.Prelude
 import Data.Array as Array
 import Data.String as String
 import Registry.PackageName as PackageName
+import Spago.Command.Script as ScriptCommand
 import Spago.Script.Source as Source
 import Test.Spec (Spec)
 import Test.Spec as Spec
@@ -110,6 +111,27 @@ spec = Spec.describe "Script.Source" do
   Spec.it "rejects source without a module header" do
     "main = pure unit" `shouldFailWith` \errors ->
       Array.null errors `shouldEqual` false
+
+  Spec.it "hashes every build input" do
+    let
+      input =
+        { packageSet: mkVersion "75.3.0"
+        , compiler: mkVersion "0.15.16"
+        , dependencies: [ mkPackageName "prelude", mkPackageName "effect" ]
+        , entryPointModuleName: "Script.Hello"
+        , sources: [ "module Script.Hello where\nmain = pure unit" ]
+        }
+    hash1 <- ScriptCommand.hashBuild input
+    hash2 <- ScriptCommand.hashBuild input
+    hash1 `shouldEqual` hash2
+
+    changedSource <- ScriptCommand.hashBuild
+      input { sources = [ "module Script.Hello where\nmain = pure unit\n" ] }
+    (hash1 == changedSource) `shouldEqual` false
+
+    changedPackageSet <- ScriptCommand.hashBuild
+      input { packageSet = mkVersion "75.4.0" }
+    (hash1 == changedPackageSet) `shouldEqual` false
 
 shouldSucceedWith :: String -> (Source.ScriptSource -> Aff Unit) -> Aff Unit
 shouldSucceedWith input k = case Source.parseScript input of
