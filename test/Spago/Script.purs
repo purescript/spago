@@ -3,8 +3,8 @@ module Test.Spago.Script where
 import Test.Prelude
 
 import Data.Array as Array
-import Data.String as String
 import Node.FS.Sync as FS.Sync
+import Spago.Command.Script as ScriptCommand
 import Spago.FS as FS
 import Spago.Path as Path
 import Spago.Paths as Paths
@@ -40,10 +40,8 @@ findScratchDir scriptPath = do
     entries <- FS.ls base
     matches <- for entries \name -> do
       let dir = base </> name
-      metaExists <- FS.exists (dir </> "script-meta.json")
-      if not metaExists then pure Nothing
-      else do
-        meta <- FS.readTextFile (dir </> "script-meta.json")
-        pure $
-          if String.contains (String.Pattern canonical) meta then Just dir else Nothing
+      meta <- FS.readJsonFile ScriptCommand.scriptMetaCodec (dir </> "script-meta.json")
+      pure case meta of
+        Right { entryPoint } | entryPoint == canonical -> Just dir
+        _ -> Nothing
     pure $ Array.head $ Array.mapMaybe identity matches

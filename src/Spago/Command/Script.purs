@@ -7,11 +7,13 @@
 module Spago.Command.Script
   ( BuildHashInput
   , ScriptArgs
+  , ScriptMeta
   , ScriptPlan
   , hashBuild
   , buildHashInput
   , prepare
   , run
+  , scriptMetaCodec
   ) where
 
 import Spago.Prelude
