@@ -1,6 +1,7 @@
 module Spago.Command.Run
   ( getNode
   , run
+  , runFile
   , encodeFileUrlPath
   , RunEnv
   , Node
@@ -88,6 +89,29 @@ getNode :: forall a. Spago (LogEnv a) Node
 getNode = do
   version <- nodeVersion
   pure { cmd: Path.global "node", version }
+
+runFile
+  :: ∀ a
+   . { node :: Node
+     , file :: GlobalPath
+     , execArgs :: Array String
+     , cwd :: GlobalPath
+     , failureMessage :: String
+     }
+  -> Spago (LogEnv a) Unit
+runFile { node, file, execArgs, cwd, failureMessage } = do
+  let
+    execOptions = Cmd.defaultExecOptions
+      { pipeStdin = Cmd.StdinPipeParent
+      , stdoutMode = Cmd.StdioInherit
+      , stderrMode = Cmd.StdioInherit
+      , cwd = Just cwd
+      }
+  Cmd.exec node.cmd ([ Path.toRaw file ] <> execArgs) execOptions >>= case _ of
+    Right _ -> pure unit
+    Left r -> do
+      logDebug $ Cmd.printExecResult r
+      die failureMessage
 
 run :: forall a. Spago (RunEnv a) Unit
 run = do

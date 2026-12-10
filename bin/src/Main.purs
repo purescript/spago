@@ -39,6 +39,8 @@ import Spago.Command.Registry (RegistryInfoArgs, RegistryPackageSetsArgs, Regist
 import Spago.Command.Registry as RegistryCmd
 import Spago.Command.Repl as Repl
 import Spago.Command.Run as Run
+import Spago.Command.Script (ScriptArgs)
+import Spago.Command.Script as Script
 import Spago.Command.Sources as Sources
 import Spago.Command.Test as Test
 import Spago.Command.Uninstall as Uninstall
@@ -212,6 +214,7 @@ data Command a
   | RegistryTransfer RegistryTransferArgs
   | Repl ReplArgs
   | Run RunArgs
+  | Script ScriptArgs
   | Sources SourcesArgs
   | Test TestArgs
   | Upgrade UpgradeArgs
@@ -270,6 +273,7 @@ argParser =
         )
     , commandParser "repl" (Repl <$> replArgsParser) "Start a REPL"
     , commandParser "run" (Run <$> runArgsParser) "Run the project"
+    , commandParser "script" (Script <$> scriptArgsParser) "Run a standalone PureScript file"
     , commandParser "sources" (Sources <$> sourcesArgsParser) "List all the source paths (globs) for the dependencies of the project"
     , commandParser "test" (Test <$> testArgsParser) "Test the project"
     , commandParser "uninstall" (Uninstall <$> uninstallArgsParser) "Remove dependencies from a package"
@@ -370,6 +374,11 @@ runArgsParser = Optparse.fromRecord
   , strict: Flags.strict
   , statVerbosity: Flags.statVerbosity
   , pure: Flags.pureLockfile
+  }
+
+scriptArgsParser :: Parser ScriptArgs
+scriptArgsParser = Optparse.fromRecord
+  { file: Flags.scriptFile
   }
 
 upgradeArgsParser :: Parser UpgradeArgs
@@ -659,6 +668,9 @@ main = do
             when built do
               runEnv <- runSpago env (mkRunEnv args buildEnv)
               runSpago runEnv Run.run
+          Script args -> do
+            registryEnv <- mkRegistryEnv offline
+            runSpago registryEnv (Script.run args)
           Test args@{ selectedPackage, pure } -> do
             { env, fetchOpts } <- mkFetchEnv { packages: mempty, selectedPackage, pure, ensureRanges: false, testDeps: false, isRepl: false, migrateConfig, offline }
             dependencies <- runSpago env (Fetch.run fetchOpts)
@@ -990,7 +1002,7 @@ mkFetchEnv args@{ migrateConfig, offline } = do
   logDebug $ "Workspace root path: " <> Path.quote rootPath
   logDebug $ "Local cache: " <> Paths.localCachePath
 
-  let fetchOpts = { packages: packageNames, ensureRanges: args.ensureRanges, isTest: args.testDeps, isRepl: args.isRepl }
+  let fetchOpts = { packages: packageNames, ensureRanges: args.ensureRanges, isTest: args.testDeps, isRepl: args.isRepl, writeLockfile: true }
   pure { fetchOpts, env: Record.union { workspace, rootPath } env }
 
 mkRegistryEnv :: forall a. OnlineStatus -> Spago (SpagoBaseEnv a) (Registry.RegistryEnv ())
