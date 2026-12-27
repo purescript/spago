@@ -110,6 +110,32 @@ workspace: {}
         spago args >>= shouldBeSuccess
         FS.readTextFile configPath `Assert.shouldReturn` config
 
+    Spec.it "builds a solver-only package whose source and test solves overlap on a package (#1430)" \{ spago, testCwd } -> do
+      spago [ "init", "--name", "aaa", "--use-solver" ] >>= shouldBeSuccess
+      let configPath = testCwd </> "spago.yaml"
+      -- `effect` is pinned to 4.0.0 for the source, while the test-only
+      -- dependency `assert` accepts any `effect` in the 4.x range. Both solves
+      -- must agree on a single version of `effect`, even though a newer one
+      -- (4.0.1) is available and would be picked by an independent test solve.
+      FS.writeTextFile configPath
+        """
+package:
+  name: aaa
+  dependencies:
+    - console
+    - effect: "4.0.0"
+    - prelude
+  test:
+    main: Test.Main
+    dependencies:
+      - assert: ">=6.0.0 <7.0.0"
+workspace:
+  extraPackages: {}
+"""
+      spago [ "build" ] >>= shouldBeSuccess
+      lockfile <- FS.readTextFile (testCwd </> "spago.lock")
+      lockfile `shouldContain` "\"effect\": {\n      \"type\": \"registry\",\n      \"version\": \"4.0.0\","
+
     Spec.it "can build with a local custom package set" \{ spago, fixture, testCwd } -> do
       spago [ "init" ] >>= shouldBeSuccess
       FS.unlink (testCwd </> "spago.yaml")
