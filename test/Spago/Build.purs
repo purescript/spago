@@ -110,14 +110,13 @@ workspace: {}
         spago args >>= shouldBeSuccess
         FS.readTextFile configPath `Assert.shouldReturn` config
 
-    Spec.it "builds a solver-only package whose source and test solves overlap on a package (#1430)" \{ spago, testCwd } -> do
+    Spec.it "builds a solver-only package when the source solve alone would pick a newer version than the one the tests need (#1430)" \{ spago, testCwd } -> do
       spago [ "init", "--name", "aaa", "--use-solver" ] >>= shouldBeSuccess
-      let configPath = testCwd </> "spago.yaml"
       -- `effect` is pinned to 4.0.0 for the source, while the test-only
-      -- dependency `assert` accepts any `effect` in the 4.x range. Both solves
-      -- must agree on a single version of `effect`, even though a newer one
-      -- (4.0.1) is available and would be picked by an independent test solve.
-      FS.writeTextFile configPath
+      -- dependency `assert` accepts any `effect` in the 4.x range. The source
+      -- and the tests have to agree on a single version of `effect`, even though
+      -- a newer one (4.0.1) is available and an independent test solve picks it.
+      FS.writeTextFile (testCwd </> "spago.yaml")
         """
 package:
   name: aaa
@@ -134,7 +133,105 @@ workspace:
 """
       spago [ "build" ] >>= shouldBeSuccess
       lockfile <- FS.readTextFile (testCwd </> "spago.lock")
-      lockfile `shouldContain` "\"effect\": {\n      \"type\": \"registry\",\n      \"version\": \"4.0.0\","
+      lockfile `shouldContain` lockfileRegistryEntry "effect" "4.0.0"
+
+    Spec.it "builds a solver-only package when the tests need an older version than the one the source solve alone would pick (#1430)" \{ spago, testCwd } -> do
+      spago [ "init", "--name", "aaa", "--use-solver" ] >>= shouldBeSuccess
+      -- The source accepts any `effect` in the 4.x range, which on its own
+      -- resolves to 4.0.1, but the tests require 4.0.0: the source and the tests
+      -- have to be solved together to find that version.
+      FS.writeTextFile (testCwd </> "spago.yaml")
+        """
+package:
+  name: aaa
+  dependencies:
+    - console
+    - effect: ">=4.0.0 <5.0.0"
+    - prelude
+  test:
+    main: Test.Main
+    dependencies:
+      - effect: "4.0.0"
+workspace:
+  extraPackages: {}
+"""
+      spago [ "build" ] >>= shouldBeSuccess
+      lockfile <- FS.readTextFile (testCwd </> "spago.lock")
+      lockfile `shouldContain` lockfileRegistryEntry "effect" "4.0.0"
+
+    Spec.it "builds a solver-only package when only a transitive dependency of the tests needs an older version (#1430)" \{ spagoIn, testCwd } -> do
+      let
+        consumerDir = testCwd </> "consumer"
+        libDir = testCwd </> "lib"
+      FS.mkdirp consumerDir
+      spagoIn consumerDir [ "init", "--name", "consumer", "--use-solver" ] >>= shouldBeSuccess
+      -- The source depends on any `effect`, which on its own resolves to 4.0.1.
+      -- The tests depend on a local package that needs `effect` 4.0.0: that is
+      -- the version that the whole workspace package has to use.
+      FS.writeTextFile (consumerDir </> "spago.yaml")
+        """
+package:
+  name: consumer
+  dependencies:
+    - console
+    - effect
+    - prelude
+  test:
+    main: Test.Main
+    dependencies:
+      - lib
+workspace:
+  extraPackages:
+    lib:
+      path: ../lib
+"""
+      FS.mkdirp (libDir </> "src")
+      FS.writeTextFile (libDir </> "spago.yaml")
+        """
+package:
+  name: lib
+  dependencies:
+    - effect: "4.0.0"
+    - prelude
+workspace: {}
+"""
+      FS.writeTextFile (libDir </> "src" </> "Lib.purs")
+        """
+module Lib where
+
+import Prelude
+
+import Effect (Effect)
+
+lib :: Effect Unit
+lib = pure unit
+"""
+      spagoIn consumerDir [ "build" ] >>= shouldBeSuccess
+      lockfile <- FS.readTextFile (consumerDir </> "spago.lock")
+      lockfile `shouldContain` lockfileRegistryEntry "effect" "4.0.0"
+
+    Spec.it "reports a solver-only package whose source and test dependencies require non-overlapping ranges (#1430)" \{ spago, testCwd } -> do
+      spago [ "init", "--name", "aaa", "--use-solver" ] >>= shouldBeSuccess
+      FS.writeTextFile (testCwd </> "spago.yaml")
+        """
+package:
+  name: aaa
+  dependencies:
+    - console
+    - effect: "4.0.0"
+    - prelude
+  test:
+    main: Test.Main
+    dependencies:
+      - effect: "4.0.1"
+workspace:
+  extraPackages: {}
+"""
+      result <- spago [ "build" ]
+      result # shouldBeFailure
+      let stderr = either _.stderr _.stderr result
+      stderr `shouldContain` "these packages are required in non-overlapping ranges by the source and the test dependencies"
+      stderr `shouldContain` "- effect: >=4.0.0 <4.0.1 in the dependencies, >=4.0.1 <4.0.2 in the test dependencies"
 
     Spec.it "can build with a local custom package set" \{ spago, fixture, testCwd } -> do
       spago [ "init" ] >>= shouldBeSuccess
@@ -326,3 +423,8 @@ lockfileSpec sem = Spec.around (withBuildLock sem) do
       FS.moveSync { src: testCwd </> "new-package-set.json", dst: testCwd </> "local-package-set.json" }
       spago [ "build" ] >>= shouldBeSuccess
       checkFixture (testCwd </> "spago.lock") (fixture "build/local-package-set-lockfile/spago.lock.new")
+
+-- | The part of a lockfile that records a package from the registry at a given version.
+lockfileRegistryEntry :: String -> String -> String
+lockfileRegistryEntry name version =
+  "\"" <> name <> "\": {\n      \"type\": \"registry\",\n      \"version\": \"" <> version <> "\","

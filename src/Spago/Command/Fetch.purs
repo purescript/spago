@@ -650,9 +650,10 @@ getWorkspaceTransitiveDeps = do
 -- | of the root package, and after that computes the transitive dependencies of
 -- | each by traversing core dependencies of the dependencies.
 -- |
--- | The traversal itself is done in either `getTransitiveDepsFromRegistry` or
--- | `getTransitiveDepsFromPackageSet`, depending on what package source the
--- | workspace is using.
+-- | The traversal itself is done by `getTransitiveDepsFromPackageSet` for both
+-- | package sources. When the workspace is solving dependencies instead of using a
+-- | package set, `getTransitiveDepsFromRegistry` first solves the core and test
+-- | dependencies together, and the resulting plan is used as the package set.
 getTransitiveDeps :: forall a. Config.WorkspacePackage -> Spago (FetchEnv a) (ByEnv PackageMap)
 getTransitiveDeps workspacePackage = do
   let depsRanges = (map Config.constraintToRange <<< unwrap) `onEachEnv` getWorkspacePackageDeps workspacePackage
@@ -716,27 +717,51 @@ getTransitiveDeps workspacePackage = do
     Left _ -> case workspace.packageSet.buildType of
       RegistrySolverBuild extraPackages -> do
         let
-          forEnv envName pinned depsRanges' = do
-            plan <- getTransitiveDepsFromRegistryPinned pinned depsRanges' extraPackages
-            logDebug $ Array.fold
-              [ "Got a plan from the Solver for "
-              , envName
-              , " deps: "
-              , printJson (Internal.Codec.packageMap Version.codec) plan
-              ]
-            pure plan
+          -- A package that is a direct dependency of both the source and the tests
+          -- has to satisfy both ranges
+          sharedRanges = Map.intersectionWith
+            (\core test -> { core, test, intersection: Range.intersect core test })
+            depsRanges.core
+            depsRanges.test
 
-          toPackages :: Map PackageName Version -> PackageMap
-          toPackages = Map.mapMaybeWithKey \packageName version -> case Map.lookup packageName extraPackages of
-            Just p -> Just p
-            Nothing -> Just $ RegistryVersion version
+          -- Non-registry extra packages get their ranges widened by the solver,
+          -- so the ranges declared for them are never in conflict
+          isWidenedExtra name = case Map.lookup name extraPackages of
+            Just (RegistryVersion _) -> false
+            Just _ -> true
+            Nothing -> false
 
-        corePlan <- forEnv "core" Map.empty depsRanges.core
-        -- The test plan is solved on top of the core one: any package that appears
-        -- in both has to be resolved to the same version, since the two plans are
-        -- merged when fetching, building, and writing the lockfile.
-        testPlan <- forEnv "test" corePlan depsRanges.test
-        pure { core: toPackages corePlan, test: toPackages testPlan }
+          disjointRanges = sharedRanges # Map.filterWithKey \name { intersection } ->
+            isNothing intersection && not (isWidenedExtra name)
+
+          combinedRanges = Map.union (Map.mapMaybe _.intersection sharedRanges) (Map.union depsRanges.core depsRanges.test)
+
+        when (not $ Map.isEmpty disjointRanges) do
+          die
+            [ toDoc "Could not solve the package dependencies: these packages are required in non-overlapping ranges by the source and the test dependencies:"
+            , indent $ toDoc $ (Map.toUnfoldable disjointRanges :: Array _) <#> \(Tuple name { core, test }) ->
+                "- " <> PackageName.print name <> ": " <> Range.print core <> " in the dependencies, " <> Range.print test <> " in the test dependencies"
+            ]
+
+        -- Source and test dependencies are solved together, so that every package
+        -- gets a single version: the plans of the two environments are merged when
+        -- fetching, building, and writing the lockfile, and solving them separately
+        -- could pick different versions of a package that they both reach.
+        plan <- getTransitiveDepsFromRegistry combinedRanges extraPackages
+        logDebug $ Array.fold
+          [ "Got a plan from the Solver for core and test deps: "
+          , printJson (Internal.Codec.packageMap Version.codec) plan
+          ]
+
+        -- Then we use the plan as a package set to compute the transitive
+        -- dependencies of each environment, as we do for package set builds
+        let
+          planPackages :: PackageMap
+          planPackages = plan # mapWithIndex \packageName version ->
+            fromMaybe (RegistryVersion version) $ Map.lookup packageName extraPackages
+
+        depsRanges # onEachEnvM \depsRanges' ->
+          getTransitiveDepsFromPackageSet planPackages $ Array.fromFoldable $ Map.keys depsRanges'
 
       PackageSetBuild _info set ->
         do
@@ -800,13 +825,7 @@ getTransitiveDeps workspacePackage = do
 
 -- | See comments on `getTransitiveDeps`.
 getTransitiveDepsFromRegistry :: forall a. Map PackageName Range -> PackageMap -> Spago (FetchEnv a) (Map PackageName Version)
-getTransitiveDepsFromRegistry = getTransitiveDepsFromRegistryPinned Map.empty
-
--- | Like `getTransitiveDepsFromRegistry`, but the solver is restricted to the
--- | given versions for the packages in `pinned`. This is used to solve the test
--- | dependencies in agreement with the core ones.
-getTransitiveDepsFromRegistryPinned :: forall a. Map PackageName Version -> Map PackageName Range -> PackageMap -> Spago (FetchEnv a) (Map PackageName Version)
-getTransitiveDepsFromRegistryPinned pinned depsRanges extraPackages = do
+getTransitiveDepsFromRegistry depsRanges extraPackages = do
   let
     -- Widen ranges for non-registry extra packages (local/git/workspace overrides).
     widenIfExtra :: Map PackageName Range -> Map PackageName Range
@@ -830,11 +849,7 @@ getTransitiveDepsFromRegistryPinned pinned depsRanges extraPackages = do
             versions = case maybeMetadata of
               Right (Metadata metadata) -> Array.fromFoldable $ Map.keys metadata.published
               Left _err -> []
-          let
-            isPinnedVersion v = case Map.lookup packageName pinned of
-              Just pinnedVersion -> v == pinnedVersion
-              Nothing -> true
-          map (Map.fromFoldable :: Array _ -> Map _ _) $ for (Array.filter isPinnedVersion versions) \v -> do
+          map (Map.fromFoldable :: Array _ -> Map _ _) $ for versions \v -> do
             maybeManifest <- Registry.getManifestFromIndex packageName v
             let deps = widenIfExtra $ fromMaybe Map.empty $ map (_.dependencies <<< unwrap) maybeManifest
             pure (Tuple v deps)
