@@ -23,6 +23,13 @@ selectedPackage =
           <> O.metavar "PACKAGE"
       )
 
+scriptFile :: Parser String
+scriptFile =
+  O.strArgument
+    ( O.metavar "FILE"
+        <> O.help "Path to the PureScript file to run"
+    )
+
 strict :: Parser (Maybe Boolean)
 strict =
   flagMaybe true

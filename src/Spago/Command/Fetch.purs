@@ -84,6 +84,7 @@ type FetchOpts =
   , ensureRanges :: Boolean
   , isTest :: Boolean
   , isRepl :: Boolean
+  , writeLockfile :: Boolean
   }
 
 type VersionResolution =
@@ -93,7 +94,7 @@ type VersionResolution =
   }
 
 run :: forall a. FetchOpts -> Spago (FetchEnv a) PackageTransitiveDeps
-run { packages: packagesRequestedToInstall, ensureRanges, isTest, isRepl } = do
+run { packages: packagesRequestedToInstall, ensureRanges, isTest, isRepl, writeLockfile } = do
   logDebug $ "Requested to install these packages: " <> printJson (CJ.array PackageName.codec) packagesRequestedToInstall
 
   { workspace: currentWorkspace, rootPath } <- ask
@@ -226,7 +227,7 @@ run { packages: packagesRequestedToInstall, ensureRanges, isTest, isRepl } = do
     -- (we return them from inside there because we need to update the commit hashes)
     case workspace.packageSet.lockfile of
       Right _lockfile -> pure dependencies
-      Left reason -> do
+      Left reason | writeLockfile -> do
         -- When generating a lockfile, we need ALL git packages to be fetched so we can
         -- get their commit hashes. If a package is selected, depsToFetch only includes
         -- that package's deps, but the lockfile needs all packages.
@@ -234,6 +235,9 @@ run { packages: packagesRequestedToInstall, ensureRanges, isTest, isRepl } = do
         when (Map.keys allDeps /= Map.keys depsToFetch) do
           fetchPackagesToLocalCache allDeps
         writeNewLockfile reason dependencies
+      Left _ ->
+        -- The caller explicitly asked to not write a lockfile, so 🤷
+        pure dependencies
 
 fetchPackagesToLocalCache :: ∀ a. Map PackageName Package -> Spago (FetchEnv a) Unit
 fetchPackagesToLocalCache packages = do

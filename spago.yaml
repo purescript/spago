@@ -78,6 +78,7 @@ package:
       - ImplicitQualifiedImportReExport
       - ImplicitQualifiedImport
     dependencies:
+      - debug
       - exceptions
       - quickcheck
       - spec

@@ -22,6 +22,7 @@ Available commands:
   registry                 Commands to interact with the Registry
   repl                     Start a REPL
   run                      Run the project
+  script                   Run a standalone PureScript file
   sources                  List all the source paths (globs) for the
                            dependencies of the project
   test                     Test the project
