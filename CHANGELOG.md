@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Bugfixes:
 * Update registry-lib to accept package descriptions up to 500 characters, fixing installation of packages whose index contains descriptions longer than 300 characters.
 * Fix `halogen:dev` script (#1427)
+* Solve the source and test dependencies together in solver mode, so that a package that both of them reach resolves to a single version. Previously they were solved independently and could pick different versions, which could leave a fresh build failing with `ModuleNotFound` (#1430)
 
 ## [1.0.5] - 2026-10-13
 

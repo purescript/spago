@@ -650,9 +650,10 @@ getWorkspaceTransitiveDeps = do
 -- | of the root package, and after that computes the transitive dependencies of
 -- | each by traversing core dependencies of the dependencies.
 -- |
--- | The traversal itself is done in either `getTransitiveDepsFromRegistry` or
--- | `getTransitiveDepsFromPackageSet`, depending on what package source the
--- | workspace is using.
+-- | The traversal itself is done by `getTransitiveDepsFromPackageSet` for both
+-- | package sources. When the workspace is solving dependencies instead of using a
+-- | package set, `getTransitiveDepsFromRegistry` first solves the core and test
+-- | dependencies together, and the resulting plan is used as the package set.
 getTransitiveDeps :: forall a. Config.WorkspacePackage -> Spago (FetchEnv a) (ByEnv PackageMap)
 getTransitiveDeps workspacePackage = do
   let depsRanges = (map Config.constraintToRange <<< unwrap) `onEachEnv` getWorkspacePackageDeps workspacePackage
@@ -716,21 +717,51 @@ getTransitiveDeps workspacePackage = do
     Left _ -> case workspace.packageSet.buildType of
       RegistrySolverBuild extraPackages -> do
         let
-          forEnv envName depsRanges' = do
-            plan <- getTransitiveDepsFromRegistry depsRanges' extraPackages
-            logDebug $ Array.fold
-              [ "Got a plan from the Solver for "
-              , envName
-              , " deps: "
-              , printJson (Internal.Codec.packageMap Version.codec) plan
-              ]
-            pure $ plan # Map.mapMaybeWithKey \packageName version -> case Map.lookup packageName extraPackages of
-              Just p -> Just p
-              Nothing -> Just $ RegistryVersion version
+          -- A package that is a direct dependency of both the source and the tests
+          -- has to satisfy both ranges
+          sharedRanges = Map.intersectionWith
+            (\core test -> { core, test, intersection: Range.intersect core test })
+            depsRanges.core
+            depsRanges.test
 
-        { core: _, test: _ }
-          <$> forEnv "core" depsRanges.core
-          <*> forEnv "test" depsRanges.test
+          -- Non-registry extra packages get their ranges widened by the solver,
+          -- so the ranges declared for them are never in conflict
+          isWidenedExtra name = case Map.lookup name extraPackages of
+            Just (RegistryVersion _) -> false
+            Just _ -> true
+            Nothing -> false
+
+          disjointRanges = sharedRanges # Map.filterWithKey \name { intersection } ->
+            isNothing intersection && not (isWidenedExtra name)
+
+          combinedRanges = Map.union (Map.mapMaybe _.intersection sharedRanges) (Map.union depsRanges.core depsRanges.test)
+
+        when (not $ Map.isEmpty disjointRanges) do
+          die
+            [ toDoc "Could not solve the package dependencies: these packages are required in non-overlapping ranges by the source and the test dependencies:"
+            , indent $ toDoc $ (Map.toUnfoldable disjointRanges :: Array _) <#> \(Tuple name { core, test }) ->
+                "- " <> PackageName.print name <> ": " <> Range.print core <> " in the dependencies, " <> Range.print test <> " in the test dependencies"
+            ]
+
+        -- Source and test dependencies are solved together, so that every package
+        -- gets a single version: the plans of the two environments are merged when
+        -- fetching, building, and writing the lockfile, and solving them separately
+        -- could pick different versions of a package that they both reach.
+        plan <- getTransitiveDepsFromRegistry combinedRanges extraPackages
+        logDebug $ Array.fold
+          [ "Got a plan from the Solver for core and test deps: "
+          , printJson (Internal.Codec.packageMap Version.codec) plan
+          ]
+
+        -- Then we use the plan as a package set to compute the transitive
+        -- dependencies of each environment, as we do for package set builds
+        let
+          planPackages :: PackageMap
+          planPackages = plan # mapWithIndex \packageName version ->
+            fromMaybe (RegistryVersion version) $ Map.lookup packageName extraPackages
+
+        depsRanges # onEachEnvM \depsRanges' ->
+          getTransitiveDepsFromPackageSet planPackages $ Array.fromFoldable $ Map.keys depsRanges'
 
       PackageSetBuild _info set ->
         do
